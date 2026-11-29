@@ -10,11 +10,11 @@ mapfile -t JSON
 
 if [[ "$URL" =~ /video.php\?id=[0-9]+ ]]; then
     echo "c015fff88070de99d94611d6da69b934: Extract video from $URL" >&2
-    <<< "${JSON[@]}" "$UNIPLAY" iframe \
-        | "$UNIPLAY" videoplayer \
+    <<< "${JSON[@]}" "$UNIPLAY" -f iframe \
+        | "$UNIPLAY" -f videoplayer \
         | jq '.url=(.list | map(.url | select(test("premium") | not)) | .[-1]) | del(.list) | .type="video"'
 else
     echo "c015fff88070de99d94611d6da69b934: List videos $URL" >&2
-    <<< "${JSON[@]}" "$UNIPLAY" ralode \
+    <<< "${JSON[@]}" "$UNIPLAY" -f ralode \
         | jq '.list |= reverse | .title="c015fff88070de99d94611d6da69b934" | .type="selectable" | .hashkey="title"'
 fi

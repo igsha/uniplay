@@ -112,4 +112,4 @@ cleanup() {
 
 trap cleanup EXIT
 
-mpv "${ARGS[@]}"
+mpv "${ARGS[@]}" >&2

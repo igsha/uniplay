@@ -5,59 +5,77 @@ md5 = require("md5")
 lfs = require("lfs")
 json = require("cjson")
 uv = require("luv")
+logging = require("logging")
+dbg = require("debugger")
+
+logger = require("logging.console") {
+    destination = "stderr",
+    logLevel = logging.DEBUG,
+    logPattern = "%date %level %message\n",
+    timestampPattern = "%Y-%m-%dT%H:%M:%S.%q",
+}
 
 local Main = {
-    new = function(scriptpath)
-        local self = setmetatable({
+    new = function(self, scriptpath)
+        local instance = setmetatable({
             scriptpath = scriptpath,
             searchpaths = {},
-            params = nil
-        }, Main)
+        }, {
+            __index = self
+        })
 
-        if not self.scriptpath:match("^/") then
-            self.scriptpath = lfs.currentdir() .. self.scriptpath:sub(2)
+        if not instance.scriptpath:match("^/") then
+            instance.scriptpath = lfs.currentdir() .. instance.scriptpath:sub(2)
         end
 
-        for _ = 1, 5 do
-            local target = lfs.symlinkattributes(self.scriptpath, "target")
+        for i = 1, 5 do
+            local target = lfs.symlinkattributes(instance.scriptpath, "target")
             if not target then
                 break
             end
 
             if not target:match("^/") then
-                local linkdir = self.scriptpath:match("(.*/)") or "./"
-                self.scriptpath = linkdir .. target
+                local linkdir = instance.scriptpath:match("(.*/)") or "./"
+                instance.scriptpath = linkdir .. target
             else
-                self.scriptpath = target
+                instance.scriptpath = target
             end
         end
 
-        local scriptdir = scriptpath:match("(.*)/") or "."
+        local scriptdir = instance.scriptpath:match("(.*)/") or "."
         for _, name in pairs({"fetchers", "utilities"}) do
             for _, ext in pairs({"lua", "sh"}) do
-                table.insert(self.searchpaths, ("%s/uniplay/%s/?.%s"):format(os.getenv("XDG_CONFIG_HOME"), name, ext))
-                table.insert(self.searchpaths, ("%s/../share/uniplay/%s/?.%s"):format(scriptdir, name, ext))
-                table.insert(self.searchpaths, ("%s/%s/?.%s"):format(scriptdir, name, ext))
+                table.insert(instance.searchpaths, ("%s/uniplay/%s/?.%s"):format(os.getenv("XDG_CONFIG_HOME"), name, ext))
+                table.insert(instance.searchpaths, ("%s/../share/uniplay/%s/?.%s"):format(scriptdir, name, ext))
+                table.insert(instance.searchpaths, ("%s/%s/?.%s"):format(scriptdir, name, ext))
             end
         end
 
-        return self
+        return instance
     end,
 
-    exec = function(self, fetcherpath)
-        local stdin = uv.new_pipe()
-        local stdout = uv.new_pipe()
-        local handle, pid = uv.spawn(fetcherpath, {
-            stdio = { stdin, stdout, 2 }
+    exec = function(self, fetcherpath, params)
+        local env = {("UNIPLAY=%s"):format(self.scriptpath),}
+        for k, v in pairs(uv.os_environ()) do
+            table.insert(env, k .. "=" .. v)
+        end
+
+        local stdin = uv.new_pipe(false)
+        local stdout = uv.new_pipe(false)
+        local handle, pid_or_err = uv.spawn(fetcherpath, {
+            stdio = { stdin, stdout, 2 },
+            env = env,
         }, function(code, signal)
             assert(code == 0, ("Failed to spawn %s, exit code %d"):format(fetcherpath, code))
-            stdin:close()
-            stdout:close()
         end)
 
-        stdin:write(self.params, function(err)
+        assert(handle, pid_or_err)
+
+        stdin:write(json.encode(params), function(err)
             assert(not err, err)
-            stdin:shutdown()
+            stdin:shutdown(function()
+                stdin:close()
+            end)
         end)
 
         local result = {}
@@ -66,19 +84,22 @@ local Main = {
             if data then
                 table.insert(result, data)
             else
-                stdout:shutdown()
+                stdout:read_stop()
+                stdout:close()
             end
         end)
 
         uv.run()
-        print("Receive ", table.concat(result))
+        handle:close()
+
+        return table.concat(result)
     end,
 
 
     getargs = function(self)
         local parser = argparse("s-uniplay", "Universal player")
-        parser:argument("fetcher", "fetcher to use"):default("auto")
         parser:argument("url", "url to fetch"):args("?")
+        parser:option("-f --fetcher", "fetcher to use"):args(1)
         parser:flag("-v --version", "print version")
 
         return parser:parse()
@@ -90,88 +111,63 @@ local Main = {
         local fetcherpath = package.searchpath(fetcher, packagepath) or package.searchpath(hfetcher, packagepath)
         return fetcherpath
     end,
+
+    autofetcher = function(self, params)
+        local fetcher = nil
+        if params.fetcher then
+            fetcher = params.fetcher
+            params.fetcher = nil
+        else
+            local item = params.url or params.file
+            local domain = item:match("^[^/]+://([^/]+)")
+            if domain then
+                domain = domain:match("(.+)%..+") -- remove .com
+                fetcher = domain:match(".+%.(.+)") or domain -- remove subdomains
+            else
+                fetcher = item:match(".*/.*%.(.*)") -- file extension
+            end
+        end
+
+        return fetcher
+    end,
 }
 
-local m = Main.new(arg[0])
+local m = Main:new(arg[0])
 local args = m:getargs()
 
 if args.version then
     print("Uniplay: version 1.0")
-    return false
+    return
 end
 
 local params = nil
 if args.url then
-    params = ('{"url": "%s"}'):format(args.url)
-else
-    params = io.read("*a")
-end
-
-local ext = (fetcherpath or ""):match(".*/.*%.(.*)")
-if ext == "sh" then
-    m:exec(fetcherpath)
-end
-return
---[[if not fetcherpath then
-    print("Try to execute fetcher", args.fetcher, hfetcher)
-
-else
-    local fetcher = require(fetcherpath)
-    fetcher.fetch()
-end
---]]
---[==[
-which awk md5sum jo jq > /dev/null
-
-realpath "$0" | read -r UNIPLAY
-dirname "$UNIPLAY" | read -r SCRIPT_DIR
-UNIPLAYDIRS=(\
-    "$XDG_CONFIG_HOME/uniplay/fetchers" \
-    "$XDG_CONFIG_HOME/uniplay/utilities" \
-    "$SCRIPT_DIR/../share/uniplay/fetchers" \
-    "$SCRIPT_DIR/../share/uniplay/utilities" \
-    "$SCRIPT_DIR/fetchers" \
-    "$SCRIPT_DIR/utilities" \
-)
-printf -v UNIPLAYPATH "%s:" "${UNIPLAYDIRS[@]}"
-UNIPLAYPATH="${UNIPLAYPATH%:}"
-
-export UNIPLAY UNIPLAYPATH
-
-if [[ "$#" -eq 0 ]]; then
-    echo "uniplay: First argument should be a fetcher" >&2
-    exit 1
-fi
-
-NAME="$1"
-shift 1
-
-if [[ "$#" -eq 0 ]]; then
-    mapfile JSON
-else
-    if [[ -r "$1" ]]; then
-        jo file="$1"
+    if args.url:match("^[^/]+://") then
+        params = {url = args.url}
     else
-        jo url="$1"
-    fi | mapfile JSON
-fi
+        params = {file = args.url}
+    end
+else
+    params = json.decode(io.read("*a"))
+end
 
-if ! PATH="$PATH:$UNIPLAYPATH" command -v "$NAME.sh" | read -r FETCHER; then
-    <<< "$NAME" md5sum \
-        | cut -c -32 \
-        | read -r HASH
+local fetcher = args.fetcher or m:autofetcher(params)
+local fetcherpath = assert(m:getfetcher(fetcher), ("Cannot find fetcher [%s]"):format(fetcher))
+local ext = fetcherpath:match(".*/.*%.(.*)")
+if ext == "sh" then
+    logger:debug("Bash fetcher %s", fetcherpath)
+    local result = m:exec(fetcherpath, params)
+    print(result)
+elseif ext == "lua" then
+    logger:debug("Lua fetcher %s", fetcherpath)
+    local fetcher = require(fetcherpath)
+    local result = fetcher.fetch(params)
+    print(result)
+else
+    logger:fatal("Unknown fetcher %s", fetcherpath)
+end
 
-    if ! PATH="$PATH:$UNIPLAYPATH" command -v "$HASH.sh" | read -r FETCHER; then
-        echo "uniplay: Cannot find $NAME: ${JSON[@]}" >&2
-        exit 2
-    fi
-fi
-
-<<< "${JSON[@]}" jq --arg uni "$UNIPLAY" '.uniplay=$uni' \
-    | "$FETCHER"
-
-if <<< "${JSON[@]}" jq -r '.delete // empty' | read -r TMPFILE; then
-    echo "uniplay: Delete temporary $TMPFILE" >&2
-    rm -r "$TMPFILE"
-fi
---]==]
+if params.delete then
+    logger:info("Delete %s", params.delete)
+    assert(os.remove(params.delete))
+end
