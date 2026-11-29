@@ -32,6 +32,17 @@ let
           luasec
         ];
       };
+      debugger = luaprev.buildLuarocksPackage rec {
+        pname = "debugger";
+        version = "scm-1";
+        rockspecFilename = "${pname}-lua-${version}.rockspec";
+        src = fetchFromGitHub {
+          owner = "slembcke";
+          repo = "debugger.lua";
+          rev = "834dc0c5db329b2e7eab8c471b62a7d69023076a";
+          hash = "sha256-LkFuFPc8uWh0pi44bCnthboRzUsJqKfotoW1Kms64MY=";
+        };
+      };
     };
   };
   deps = [
@@ -69,6 +80,8 @@ let
       md5
       luafilesystem
       luv
+      lualogging
+      debugger
     ]))
   ];
 in stdenv.mkDerivation {
