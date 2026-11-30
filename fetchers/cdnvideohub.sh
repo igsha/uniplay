@@ -18,7 +18,8 @@ if [[ "$URL" =~ /video/[0-9]+ ]]; then
     <<< "${JSON[@]}" jq -r .title \
         | read -r TITLE
 
-    http GET "$URL" \
+    DOMAIN="${URL%/${URL#*//*/}}"
+    http GET "$URL" "referer:$DOMAIN" \
         | jq '.sources | to_entries | map(select(.value != ""))
             | sort_by(.key as $key
                 | ["mpeg4kUrl", "mpeg2kUrl", "mpegFullHdUrl", "mpegHighUrl", "hlsUrl", "dashUrl"]
