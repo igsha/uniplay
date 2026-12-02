@@ -7,6 +7,8 @@ json = require("cjson")
 uv = require("luv")
 logging = require("logging")
 dbg = require("debugger")
+lureq = require("lureq")
+lusoup = require("lusoup")
 
 logger = require("logging.console") {
     destination = "stderr",
@@ -98,15 +100,17 @@ local Main = {
 
     getargs = function(self)
         local parser = argparse("s-uniplay", "Universal player")
+        parser:argument("fetcher", "fetcher to use"):args(1)
         parser:argument("url", "url to fetch"):args("?")
-        parser:option("-f --fetcher", "fetcher to use"):args(1)
+        parser:option("-l --log-level", "minimal log level: debug, info, warn, error, fatal"):default("debug")
         parser:flag("-v --version", "print version")
 
         return parser:parse()
     end,
 
-    getfetcher = function(self, fetcher)
+    findfetcher = function(self, fetcher)
         local packagepath = table.concat(self.searchpaths, ";")
+        dbg(fetcher ~= nil)
         local hfetcher = md5.sumhexa(fetcher)
         local fetcherpath = package.searchpath(fetcher, packagepath) or package.searchpath(hfetcher, packagepath)
         return fetcherpath
@@ -140,6 +144,8 @@ if args.version then
     return
 end
 
+logger:setLevel(logging[args.log_level:upper()])
+
 local params = nil
 if args.url then
     if args.url:match("^[^/]+://") then
@@ -151,8 +157,12 @@ else
     params = json.decode(io.read("*a"))
 end
 
-local fetcher = args.fetcher or m:autofetcher(params)
-local fetcherpath = assert(m:getfetcher(fetcher), ("Cannot find fetcher [%s]"):format(fetcher))
+local fetcher = args.fetcher
+if fetcher == "auto" then
+    fetcher = m:autofetcher(params)
+end
+
+local fetcherpath = assert(m:findfetcher(fetcher), ("Cannot find fetcher [%s]"):format(fetcher))
 local ext = fetcherpath:match(".*/.*%.(.*)")
 if ext == "sh" then
     logger:debug("Bash fetcher %s", fetcherpath)
@@ -160,9 +170,9 @@ if ext == "sh" then
     print(result)
 elseif ext == "lua" then
     logger:debug("Lua fetcher %s", fetcherpath)
-    local fetcher = require(fetcherpath)
+    local fetcher = dofile(fetcherpath)
     local result = fetcher.fetch(params)
-    print(result)
+    print(json.encode(result))
 else
     logger:fatal("Unknown fetcher %s", fetcherpath)
 end
