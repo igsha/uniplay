@@ -22,7 +22,7 @@ echo "lomont: Selected voice id $VOICE_ID" >&2
 <<< "${JSON[@]}" jq --arg vid "$VOICE_ID" --arg base "https://lomont.site/player/responce.php?video_id=" \
     '.[] | select(.[0].voice_id == $vid) |
     {items: (map({item: "\($base)\(.video_id)", name: "\(.season)-\(.episode)"}) | reverse), title: "lomont"}' \
-    | "$UNIPLAY" -f marksel \
+    | "$UNIPLAY" marksel \
     | jq -r '.item, .title' \
     | { read -r URL; read -r TITLE; }
 
