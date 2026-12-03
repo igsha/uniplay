@@ -1,14 +1,15 @@
 #!/usr/bin/env lua
 
 argparse = require("argparse")
+dbg = require("debugger")
+fun = require("fun")
+logging = require("logging")
+json = require("cjson")
 md5 = require("md5")
 lfs = require("lfs")
-json = require("cjson")
-uv = require("luv")
-logging = require("logging")
-dbg = require("debugger")
 lureq = require("lureq")
 lusoup = require("lusoup")
+uv = require("luv")
 
 logger = require("logging.console") {
     destination = "stderr",

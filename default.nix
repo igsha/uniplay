@@ -43,6 +43,17 @@ let
           hash = "sha256-LkFuFPc8uWh0pi44bCnthboRzUsJqKfotoW1Kms64MY=";
         };
       };
+      luafun = luaprev.buildLuarocksPackage rec {
+        pname = "luafun";
+        version = "2026-09-21";
+        rockspecFilename = "fun-scm-1.rockspec";
+        src = fetchFromGitHub {
+          owner = "luafun";
+          repo = "luafun";
+          rev = "057ede73d78b0e6bdbb354b35492d28c7950f857";
+          hash = "sha256-GXr50jDG6HQxilf1CS/cPs6zb/qXnhmqyA0Bbw8e0g0=";
+        };
+      };
     };
   };
   deps = [
@@ -82,6 +93,7 @@ let
       luv
       lualogging
       debugger
+      luafun
     ]))
   ];
 in stdenv.mkDerivation {
