@@ -11,12 +11,7 @@ lureq = require("lureq")
 lusoup = require("lusoup")
 uv = require("luv")
 
-logger = require("logging.console") {
-    destination = "stderr",
-    logLevel = logging.DEBUG,
-    logPattern = "%date %level %message\n",
-    timestampPattern = "%Y-%m-%dT%H:%M:%S.%q",
-}
+json.encode_escape_forward_slash(false)
 
 local Main = {
     new = function(self, scriptpath)
@@ -121,7 +116,6 @@ local Main = {
         local fetcher = nil
         if params.fetcher then
             fetcher = params.fetcher
-            params.fetcher = nil
         else
             local item = params.url or params.file
             local domain = item:match("^[^/]+://([^/]+)")
@@ -145,7 +139,21 @@ if args.version then
     return
 end
 
-logger:setLevel(logging[args.log_level:upper()])
+local logger = require("logging.console") {
+    destination = "stderr",
+    logLevel = logging[args.log_level:upper()],
+    logPattern = "%date %level %message\n",
+    timestampPattern = "%Y-%m-%dT%H:%M:%S.%q",
+}
+
+function make_logger()
+    local info = debug.getinfo(2, "S")
+    local source = info and info.source or ""
+    local module_name = source:match("([^/]+)%.[^%.]+$") or source
+    return logging.new(function(self, level, message)
+        return logger:log(level, "[" .. module_name .. "] " .. message)
+    end)
+end
 
 local params = nil
 if args.url then
@@ -155,12 +163,15 @@ if args.url then
         params = {file = args.url}
     end
 else
-    params = json.decode(io.read("*a"))
+    local text = io.read("*a")
+    params = json.decode(text)
+    assert(params ~= json.null and type(params) == "table", ("Read empty result [%s]"):format(text))
 end
 
 local fetcher = args.fetcher
 if fetcher == "auto" then
     fetcher = m:autofetcher(params)
+    params.fetcher = nil
 end
 
 local fetcherpath = assert(m:findfetcher(fetcher), ("Cannot find fetcher [%s]"):format(fetcher))
