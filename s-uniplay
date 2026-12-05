@@ -16,29 +16,11 @@ json.encode_escape_forward_slash(false)
 local Main = {
     new = function(self, scriptpath)
         local instance = setmetatable({
-            scriptpath = scriptpath,
+            scriptpath = assert(uv.fs_realpath(scriptpath)),
             searchpaths = {},
         }, {
             __index = self
         })
-
-        if not instance.scriptpath:match("^/") then
-            instance.scriptpath = lfs.currentdir() .. instance.scriptpath:sub(2)
-        end
-
-        for i = 1, 5 do
-            local target = lfs.symlinkattributes(instance.scriptpath, "target")
-            if not target then
-                break
-            end
-
-            if not target:match("^/") then
-                local linkdir = instance.scriptpath:match("(.*/)") or "./"
-                instance.scriptpath = linkdir .. target
-            else
-                instance.scriptpath = target
-            end
-        end
 
         local scriptdir = instance.scriptpath:match("(.*)/") or "."
         for _, name in pairs({"fetchers", "utilities"}) do
@@ -49,15 +31,15 @@ local Main = {
             end
         end
 
-        return instance
-    end,
-
-    exec = function(self, fetcherpath, params)
-        local env = {("UNIPLAY=%s"):format(self.scriptpath),}
+        env = {("UNIPLAY=%s"):format(instance.scriptpath),}
         for k, v in pairs(uv.os_environ()) do
             table.insert(env, k .. "=" .. v)
         end
 
+        return instance
+    end,
+
+    exec = function(self, fetcherpath, params)
         local stdin = uv.new_pipe(false)
         local stdout = uv.new_pipe(false)
         local handle, pid_or_err = uv.spawn(fetcherpath, {
@@ -129,6 +111,37 @@ local Main = {
 
         return fetcher
     end,
+
+    rmrdir = function(self, path)
+        assert(path and path ~= "" and path ~= "/" and path ~= "." and path ~= "..", ("Unsecure path %s"):format(path))
+        local stat = uv.fs_lstat(path)
+        if stat ~= nil and stat.type ~= "directory" then
+            return uv.fs_unlink(path)
+        end
+
+        local req = uv.fs_scandir(path)
+        while req ~= nil do
+            local name, entry_type = uv.fs_scandir_next(req)
+            if not name then
+                break
+            end
+
+            local full_path = path .. "/" .. name
+            local ok, err do
+                if entry_type == "directory" then
+                    ok, err = self:rmrdir(full_path)
+                else
+                    ok, err = uv.fs_unlink(full_path)
+                end
+            end
+
+            if not ok then
+                return nil, err
+            end
+        end
+
+        return uv.fs_rmdir(path)
+    end,
 }
 
 local m = Main:new(arg[0])
@@ -184,12 +197,21 @@ elseif ext == "lua" then
     logger:debug("Lua fetcher %s", fetcherpath)
     local fetcher = dofile(fetcherpath)
     local result = fetcher.fetch(params)
-    print(json.encode(result))
+    if result ~= nil then
+        print(json.encode(result))
+    end
 else
     logger:fatal("Unknown fetcher %s", fetcherpath)
 end
 
 if params.delete then
-    logger:info("Delete %s", params.delete)
-    assert(os.remove(params.delete))
+    local to_remove = params.delete
+    if type(to_remove) == "string" then
+        to_remove = {to_remove}
+    end
+
+    fun.iter(to_remove):each(function(x)
+        logger:info("Delete %s", x)
+        assert(m:rmrdir(x))
+    end)
 end
