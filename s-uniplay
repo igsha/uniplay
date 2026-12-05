@@ -163,9 +163,13 @@ function make_logger()
     local info = debug.getinfo(2, "S")
     local source = info and info.source or ""
     local module_name = source:match("([^/]+)%.[^%.]+$") or source
-    return logging.new(function(self, level, message)
+
+    local new_logger = logging.new(function(self, level, message)
         return logger:log(level, "[" .. module_name .. "] " .. message)
     end)
+    new_logger.current_name = module_name
+
+    return new_logger
 end
 
 local params = nil
