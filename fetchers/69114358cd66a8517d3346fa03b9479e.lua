@@ -27,16 +27,17 @@ return {
             :map(function(x) return (x:text()) end):totable(),
         "\n")))
 
-        for _, val in pairs(config.sources) do
+        local src = fun.iter(config.sources):map(function(val)
             logger:info("Video label=%s src=%s type=%s", val.label, val.src, val.type)
-        end
-        for _, val in pairs(config.subtitles) do
+        end):head()
+        local subs = fun.iter(config.subtitles or {}):filter(function(val)
             logger:info("Subs label=%s src=%s type=%s lang=%s", val.label, val.src, val.type, val.lang)
-        end
+            return val.lang == (config.subtitleAuto or "en")
+        end):take(1):map(function(val) return "https:" .. val.src end):totable()
 
         return {
-            url = "https:" .. config.sources[1].src,
-            subsurl = config.subtitles and ("https:" .. config.subtitles[1].src) or nil,
+            url = "https:" .. src,
+            subsurl = #subs ~= 0 and subs[1] or nil,
             title = title,
             type = "video",
             fetcher = "mpv",
