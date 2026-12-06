@@ -141,7 +141,7 @@ local Main = {
             end
         end
 
-        logger:debug("select fetcher %s for %s", fetcher, url_or_file)
+        logger:debug("Select fetcher %s for %s", fetcher, url_or_file)
         return fetcher
     end,
 

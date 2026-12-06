@@ -1,5 +1,25 @@
 local logger = make_logger()
 
+local CodeGetter = {
+    new = function(self, url)
+        return setmetatable({
+            domain = url:match("^[^/]+://[^/]+"),
+        }, {
+            __index = self,
+        })
+    end,
+
+    get_code = function(self, values)
+        if values.scode_begin then
+            return values.scode_begin:sub(6)
+        end
+
+        local soup = lusoup.parse(values.scode)
+        local src = soup:select_one("iframe"):attr("src")
+        return self.domain .. src
+    end,
+}
+
 return {
     fetch = function(params)
         logger:info("Download html %s", params.url)
@@ -19,6 +39,7 @@ return {
             end
         end
 
+        local code_getter = CodeGetter:new(params.url)
         return {
             list = fun.iter(players):map(function(_, v)
                 return {
@@ -28,7 +49,7 @@ return {
                     type = "selectable",
                     list = fun.iter(v.items):map(function(_, val)
                         return {
-                            url = val.scode_begin:sub(6),
+                            url = code_getter:get_code(val),
                             title = val.sname,
                             referer = params.referer,
                             ksort = tonumber(val.lssort),

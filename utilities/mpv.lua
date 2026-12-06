@@ -4,6 +4,7 @@ return {
     fetch = function(params)
         local args = {params.url or params.file}
         if #args == 0 then
+            dbg()
             args = fun.iter(params.list):map(function(x)
                 return x.url or x.file
             end):totable()
