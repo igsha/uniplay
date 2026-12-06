@@ -13,6 +13,45 @@ uv = require("luv")
 
 json.encode_escape_forward_slash(false)
 
+-- Add global sort method
+getmetatable(fun.iter({})).__index.sort = function(self, comp)
+    local t = self:totable()
+    table.sort(t, comp)
+    return fun.iter(t)
+end
+
+local parser = argparse("s-uniplay", "Universal player")
+parser:argument("fetcher", "fetcher to use", "auto")
+parser:argument("url", "url to fetch or read json from stdin"):args("?")
+parser:option("-l --log-level", "minimal log level"):choices({"debug", "info", "warn", "error", "fatal"}):default("debug")
+parser:flag("-v --version", "print version")
+
+local args = parser:parse()
+if args.version then
+    print("Uniplay: version 1.0")
+    return
+end
+
+local logger = require("logging.console") {
+    destination = "stderr",
+    logLevel = logging[args.log_level:upper()],
+    logPattern = "%date %level %message\n",
+    timestampPattern = "%Y-%m-%dT%H:%M:%S.%q",
+}
+
+function make_logger()
+    local info = debug.getinfo(2, "S")
+    local source = info and info.source or ""
+    local module_name = source:match("([^/]+)%.[^%.]+$") or source
+
+    local new_logger = logging.new(function(self, level, message)
+        return logger:log(level, "[" .. module_name .. "] " .. message)
+    end)
+    new_logger.current_name = module_name
+
+    return new_logger
+end
+
 local Main = {
     new = function(self, scriptpath)
         local instance = setmetatable({
@@ -42,14 +81,12 @@ local Main = {
     exec = function(self, fetcherpath, params)
         local stdin = uv.new_pipe(false)
         local stdout = uv.new_pipe(false)
-        local handle, pid_or_err = uv.spawn(fetcherpath, {
+        local handle = assert(uv.spawn(fetcherpath, {
             stdio = { stdin, stdout, 2 },
             env = env,
         }, function(code, signal)
             assert(code == 0, ("Failed to spawn %s, exit code %d"):format(fetcherpath, code))
-        end)
-
-        assert(handle, pid_or_err)
+        end))
 
         stdin:write(json.encode(params), function(err)
             assert(not err, err)
@@ -75,40 +112,36 @@ local Main = {
         return table.concat(result)
     end,
 
+    findfetcher = function(self, params)
+        local fetcher = params.fetcher
+        if fetcher == nil or fetcher == "auto" then
+            fetcher = self:autofetcher(params)
+        end
 
-    getargs = function(self)
-        local parser = argparse("s-uniplay", "Universal player")
-        parser:argument("fetcher", "fetcher to use"):args(1)
-        parser:argument("url", "url to fetch"):args("?")
-        parser:option("-l --log-level", "minimal log level: debug, info, warn, error, fatal"):default("debug")
-        parser:flag("-v --version", "print version")
-
-        return parser:parse()
-    end,
-
-    findfetcher = function(self, fetcher)
-        local packagepath = table.concat(self.searchpaths, ";")
         dbg(fetcher ~= nil)
+        local packagepath = table.concat(self.searchpaths, ";")
         local hfetcher = md5.sumhexa(fetcher)
         local fetcherpath = package.searchpath(fetcher, packagepath) or package.searchpath(hfetcher, packagepath)
         return fetcherpath
     end,
 
     autofetcher = function(self, params)
-        local fetcher = nil
-        if params.fetcher then
-            fetcher = params.fetcher
+        local url_or_file = params.url or params.file
+        local fetcher
+        if params.list then
+            fetcher = "selector"
+            url_or_file = "list"
         else
-            local item = params.url or params.file
-            local domain = item:match("^[^/]+://([^/]+)")
+            local domain = url_or_file:match("^[^/]+://([^/]+)")
             if domain then
                 domain = domain:match("(.+)%..+") -- remove .com
                 fetcher = domain:match(".+%.(.+)") or domain -- remove subdomains
             else
-                fetcher = item:match(".*/.*%.(.*)") -- file extension
+                fetcher = url_or_file:match(".*/.*%.(.*)") -- file extension
             end
         end
 
+        logger:debug("select fetcher %s for %s", fetcher, url_or_file)
         return fetcher
     end,
 
@@ -142,36 +175,42 @@ local Main = {
 
         return uv.fs_rmdir(path)
     end,
+
+    fetch = function(self, params)
+        local fetcherpath = assert(self:findfetcher(params), ("Cannot find fetcher [%s]"):format(params.fetcher))
+        local ext = fetcherpath:match(".*/.*%.(.*)")
+        local result do
+            if ext == "sh" then
+                logger:debug("Bash fetcher %s", fetcherpath)
+                local ret = self:exec(fetcherpath, params)
+                result = json.decode(ret)
+            elseif ext == "lua" then
+                logger:debug("Lua fetcher %s", fetcherpath)
+                local fetcher = dofile(fetcherpath)
+                result = fetcher.fetch(params)
+            else
+                logger:fatal("Unknown fetcher %s", fetcherpath)
+            end
+        end
+
+        self:autofree(params)
+        return result
+    end,
+
+    autofree = function(self, params)
+        local to_remove = type(params.delete) == "string" and {params.delete} or params.delete
+        if not to_remove then
+            return
+        end
+
+        fun.iter(to_remove):each(function(x)
+            logger:info("Delete %s", x)
+            assert(self:rmrdir(x))
+        end)
+    end,
 }
 
 local m = Main:new(arg[0])
-local args = m:getargs()
-
-if args.version then
-    print("Uniplay: version 1.0")
-    return
-end
-
-local logger = require("logging.console") {
-    destination = "stderr",
-    logLevel = logging[args.log_level:upper()],
-    logPattern = "%date %level %message\n",
-    timestampPattern = "%Y-%m-%dT%H:%M:%S.%q",
-}
-
-function make_logger()
-    local info = debug.getinfo(2, "S")
-    local source = info and info.source or ""
-    local module_name = source:match("([^/]+)%.[^%.]+$") or source
-
-    local new_logger = logging.new(function(self, level, message)
-        return logger:log(level, "[" .. module_name .. "] " .. message)
-    end)
-    new_logger.current_name = module_name
-
-    return new_logger
-end
-
 local params = nil
 if args.url then
     if args.url:match("^[^/]+://") then
@@ -185,37 +224,25 @@ else
     assert(params ~= json.null and type(params) == "table", ("Read empty result [%s]"):format(text))
 end
 
-local fetcher = args.fetcher
-if fetcher == "auto" then
-    fetcher = m:autofetcher(params)
-    params.fetcher = nil
+local is_pipeline = args.fetcher == "pipeline"
+if params.fetcher == nil then
+    params.fetcher = is_pipeline and "auto" or args.fetcher
 end
 
-local fetcherpath = assert(m:findfetcher(fetcher), ("Cannot find fetcher [%s]"):format(fetcher))
-local ext = fetcherpath:match(".*/.*%.(.*)")
-if ext == "sh" then
-    logger:debug("Bash fetcher %s", fetcherpath)
-    local result = m:exec(fetcherpath, params)
-    print(result)
-elseif ext == "lua" then
-    logger:debug("Lua fetcher %s", fetcherpath)
-    local fetcher = dofile(fetcherpath)
-    local result = fetcher.fetch(params)
-    if result ~= nil then
-        print(json.encode(result))
+while params ~= nil do
+    params = m:fetch(params)
+    -- if no more urls, free temporaries
+    if params and params.delete and not (params.url or params.file or params.list) then
+        m:autofree(params)
+        logger:debug("Last free, drop %s", json.encode(params))
+        params = nil
     end
-else
-    logger:fatal("Unknown fetcher %s", fetcherpath)
+
+    if not is_pipeline then
+        break
+    end
 end
 
-if params.delete then
-    local to_remove = params.delete
-    if type(to_remove) == "string" then
-        to_remove = {to_remove}
-    end
-
-    fun.iter(to_remove):each(function(x)
-        logger:info("Delete %s", x)
-        assert(m:rmrdir(x))
-    end)
+if params ~= nil then
+    print(json.encode(params))
 end

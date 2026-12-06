@@ -61,7 +61,7 @@ elif [[ "$URL" =~ /video/([A-Za-z0-9]+) ]]; then
         | read -r URL
 
     echo "3451cf94720cf02db675405dafbbee07: Extract video url $URL" >&2
-    <<< "${JSON[@]}" jq --arg url "$URL" --arg title "$TITLE" '.url=$url | .title=$title | .type="video"'
+    <<< "${JSON[@]}" jq --arg url "$URL" --arg title "$TITLE" '.url=$url | .title=$title | .type="video" | .fetcher="mpv"'
 else
     echo "3451cf94720cf02db675405dafbbee07: Unsupported url $URL" >&2
     exit 1
