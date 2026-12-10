@@ -14,7 +14,7 @@ return {
             return {
                 url = params.url,
                 title = params.title,
-                fetcher = "ralode",
+                fetchers = {"ralode", logger.current_name, "bb46326a0085cc2fe653ff8d156ca2d0", "mpv"},
             }
         end
     end,

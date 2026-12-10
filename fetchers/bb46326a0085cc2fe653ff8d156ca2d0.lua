@@ -7,18 +7,17 @@ return {
         assert(res and res.ok, err)
 
         local soup = lusoup.parse(res.text)
-        local url = fun.iter(soup:select("video source")):map(function(val)
+        local url = fun.iter(soup:select("video source")):reduce(function(acc, val)
             local src = val:attr("src")
             logger:debug("Extract src %s", src)
-            return src
-        end):head()
+            return acc == nil and src or acc
+        end, nil)
 
         dbg(url ~= nil)
         return {
             url = url,
             title = params.title,
             type = "video",
-            fetcher = "mpv",
         }
     end,
 }

@@ -1,45 +1,30 @@
 local logger = make_logger()
 
-local CodeGetter = {
-    new = function(self, url)
-        return setmetatable({
-            domain = url:match("^[^/]+://[^/]+"),
-        }, {
-            __index = self,
-        })
-    end,
+local function get_code(values, domain)
+    if values.scode_begin then
+        return values.scode_begin:sub(6)
+    end
 
-    get_code = function(self, values)
-        if values.scode_begin then
-            return values.scode_begin:sub(6)
-        end
-
-        local soup = lusoup.parse(values.scode)
-        local src = soup:select_one("iframe"):attr("src")
-        return self.domain .. src
-    end,
-}
+    local soup = lusoup.parse(values.scode)
+    local src = soup:select_one("iframe"):attr("src")
+    return domain .. src
+end
 
 return {
     fetch = function(params)
         logger:info("Download html %s", params.url)
-        local res, err = lureq.get(params.url)
-        assert(res and res.ok, err)
-
-        local soup = lusoup.parse(res.text)
+        local res = retry(lureq.get, params.url)
+        local soup = lusoup.parse(res.body)
         local scripts = soup:select("script")
-        local players do
-            for _, script in ipairs(scripts) do
-                local text = script:text()
-                local json_text = text:match("RalodePlayer%.init%((%b{})")
-                if json_text then
-                    players = json.decode(json_text)
-                    break
-                end
+        local players = fun.iter(scripts):map(function(script)
+            local text = script:text()
+            local json_text = text:match("RalodePlayer%.init%((%b{})")
+            if json_text ~= nil then
+                return json.decode(json_text)
             end
-        end
+        end):filter(function(x) return x ~= nil end):nth(1)
 
-        local code_getter = CodeGetter:new(params.url)
+        local domain = params.url:match("^[^/]+://[^/]+")
         return {
             list = fun.iter(players):map(function(_, v)
                 return {
@@ -49,7 +34,7 @@ return {
                     type = "selectable",
                     list = fun.iter(v.items):map(function(_, val)
                         return {
-                            url = code_getter:get_code(val),
+                            url = get_code(val, domain),
                             title = val.sname,
                             referer = params.referer,
                             ksort = tonumber(val.lssort),
