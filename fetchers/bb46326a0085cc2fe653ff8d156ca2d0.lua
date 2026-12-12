@@ -3,8 +3,7 @@ local logger = make_logger()
 return {
     fetch = function(params)
         logger:info("Download %s", params.url)
-        local res, err = lureq.get(params.url)
-        assert(res and res.ok, err)
+        local res = retry(lureq.get, params.url)
 
         local soup = lusoup.parse(res.text)
         local url = fun.iter(soup:select("video source")):reduce(function(acc, val)

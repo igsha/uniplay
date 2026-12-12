@@ -3,12 +3,11 @@ local logger = make_logger()
 return {
     fetch = function(params)
         logger:info("Download %s [referer:%s]", params.url, params.referer)
-        local res, err = lureq.get(params.url, {
+        local res = retry(lureq.get, params.url, {
             headers = {
                 referer = params.referer,
             }
         })
-        assert(res and res.ok, err)
 
         local soup = lusoup.parse(res.text)
         local scripts = soup:select("script")
@@ -20,9 +19,9 @@ return {
             end
         end):filter(function(x) return x ~= nil end):nth(1)
 
-        assert(config ~= nil, ("No config json in %s"):format(table.concat(fun.iter(scripts)
-            :map(function(x) return (x:text()) end):totable(),
-        "\n")))
+        assert(config ~= nil, ("No config json in %s"):format(
+            fun.iter(scripts):reduce(function(acc, x) return acc .. "\n" .. (x:text()) end, "")
+        ))
 
         local src = fun.iter(config.sources):reduce(function(acc, val)
             logger:info("Video label=%s src=%s type=%s", val.label, val.src, val.type)
@@ -37,9 +36,8 @@ return {
         return {
             url = src,
             subsurl = subs,
-            title = title,
+            title = params.title,
             type = "video",
-            fetcher = "mpv",
         }
     end,
 }

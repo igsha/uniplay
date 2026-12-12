@@ -3,12 +3,11 @@ local logger = make_logger()
 return {
     fetch = function(params)
         logger:info("Download %s [referer:%s]", params.url, params.referer)
-        local res, err = lureq.get(params.url, {
+        local res = retry(lureq.get, params.url, {
             headers = {
                 referer = params.referer,
             }
         })
-        assert(res and res.ok, err)
 
         local soup = lusoup.parse(res.text)
         local url = soup:select_one("iframe"):attr("src")

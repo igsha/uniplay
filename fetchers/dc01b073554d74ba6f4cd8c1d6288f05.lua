@@ -5,14 +5,13 @@ local function handle_movie(params)
     return {
         url = params.url,
         referer = params.url:match("[^/]+://[^/]+"),
-        fetcher = "ralode",
+        fetchers = {"ralode", "auto", "mpv"},
     }
 end
 
 local function handle_list(params)
     logger:info("List videos %s", params.url)
-    local res, err = lureq.get(params.url)
-    assert(res and res.ok, err)
+    local res = retry(lureq.get, params.url)
 
     local soup = lusoup.parse(res.text)
     local dle_content = soup:select_one("#dle-content")

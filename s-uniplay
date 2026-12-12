@@ -224,6 +224,8 @@ local Main = {
             logger:info("Delete %s", x)
             assert(self:rmrdir(x))
         end)
+
+        params.delete = nil
     end,
 }
 
@@ -246,7 +248,11 @@ if fetchers_stack == nil then
     fetchers_stack = {args.fetcher or "auto"}
 end
 
-while #fetchers_stack ~= 0 do
+while params do
+    if #fetchers_stack == 0 then
+        fetchers_stack[1] = "auto"
+    end
+
     local fetcher = table.remove(fetchers_stack, 1)
     logger:debug("stack: [%s|%s]", fetcher, table.concat(fetchers_stack, ", "))
     params = m:fetch(fetcher, params)
@@ -260,8 +266,8 @@ while #fetchers_stack ~= 0 do
 
         -- if no more urls, free temporaries
         if params.delete and not (params.url or params.file or params.list) then
-            m:autofree(params)
             logger:debug("Last free, drop %s", json.encode(params))
+            m:autofree(params)
             params = nil
         end
     end
