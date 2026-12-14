@@ -94,6 +94,7 @@ let
       lualogging
       debugger
       luafun
+      lsqlite3
     ]))
   ];
 in stdenv.mkDerivation {

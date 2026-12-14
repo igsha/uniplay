@@ -10,6 +10,7 @@ lfs = require("lfs")
 lureq = require("lureq")
 lusoup = require("lusoup")
 uv = require("luv")
+sqlite3 = require("lsqlite3")
 
 json.encode_escape_forward_slash(false)
 
@@ -32,6 +33,11 @@ if args.version then
     print("Uniplay: version 1.0")
     return
 end
+
+gparams = {
+    mselector = true,
+    video = "mpv",
+}
 
 local logger = require("logging.console") {
     destination = "stderr",
@@ -63,8 +69,7 @@ function retry(getfunc, ...)
             if err ~= nil then
                 logger:info("Retry (%d/%d), reason '%s'", attempt, max_attempts, err)
             else
-                local status = type(res) == "table" and (res.status or res.code) or nil
-                logger:info("Retry (%d/%d) http error '%d'", attempt, max_attempts, status)
+                logger:info("Retry (%d/%d) http error '%d'", attempt, max_attempts, res.status_code)
             end
         end
     end
