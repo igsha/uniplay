@@ -25,7 +25,9 @@ local parser = argparse("s-uniplay", "Universal player")
 parser:argument("url", "url to fetch or read json from stdin"):args("?")
 parser:option("-l --log-level", "minimal log level"):choices({"debug", "info", "warn", "error", "fatal"}):default("debug")
 parser:option("-f --fetcher", "fetcher to use"):default("auto")
-parser:flag("-s --single", "stop after first fetcher")
+parser:option("--selector", "choose selector"):choices({"fzf", "fzfdb"}):default("fzfdb")
+parser:option("--video", "choose video backend"):choices({"mpv"}):default("mpv")
+parser:flag("-s --single", "run only the first fetcher")
 parser:flag("-v --version", "print version")
 
 local args = parser:parse()
@@ -34,9 +36,9 @@ if args.version then
     return
 end
 
-gparams = {
-    mselector = true,
-    video = "mpv",
+local gparams = {
+    selector = args.selector,
+    video = args.video,
 }
 
 local logger = require("logging.console") {
@@ -46,17 +48,10 @@ local logger = require("logging.console") {
     timestampPattern = "%Y-%m-%dT%H:%M:%S.%q",
 }
 
-function make_logger()
-    local info = debug.getinfo(2, "S")
-    local source = info and info.source or ""
-    local module_name = source:match("([^/]+)%.[^%.]+$") or source
-
-    local new_logger = logging.new(function(self, level, message)
+local function make_logger(module_name)
+    return logging.new(function(self, level, message)
         return logger:log(level, "[" .. module_name .. "] " .. message)
     end)
-    new_logger.current_name = module_name
-
-    return new_logger
 end
 
 function retry(getfunc, ...)
@@ -208,8 +203,9 @@ local Main = {
                 result = json.decode(ret)
             elseif ext == "lua" then
                 logger:debug("Lua fetcher %s", fetcherpath)
-                local fetcher = dofile(fetcherpath)
-                result = fetcher.fetch(params)
+                local luafetcher = assert(loadfile(fetcherpath))
+                local module_logger = make_logger(fetcher)
+                result = luafetcher(params, module_logger, fetcher, gparams)
             else
                 logger:fatal("Unknown fetcher %s in %s", params.fetcher, fetcherpath)
             end

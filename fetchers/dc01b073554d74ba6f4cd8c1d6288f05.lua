@@ -1,4 +1,4 @@
-local logger = make_logger()
+local params, logger, selfname = ...
 
 local function handle_movie(params)
     logger:info("Redirect fetcher")
@@ -38,16 +38,8 @@ local function handle_list(params)
         list = series,
         hashkey = "url",
         type = "selectable",
-        title = logger.current_name,
+        title = selfname,
     }
 end
 
-return {
-    fetch = function(params)
-        if params.url:match("/tags/") then
-            return handle_list(params)
-        else
-            return handle_movie(params)
-        end
-    end,
-}
+return params.url:match("/tags/") and handle_list(params) or handle_movie(params)

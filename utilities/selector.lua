@@ -1,4 +1,4 @@
-local logger = make_logger()
+local params, logger, selfname, gparams = ...
 local dbfile = assert(os.getenv("XDG_CACHE_HOME"), "env XDG_CACHE_HOME not set") .. "/uniplay.db"
 local max_vars = 900 / 2
 
@@ -81,12 +81,8 @@ local function markfetch(params)
         local values = table.concat(hash_pairs:take(max_vars):totable(), ",")
         local sql = modifiers.select:format(values)
         local stmt = assert(db:prepare(sql), db:errmsg())
-        local j = i
-        while stmt:step() == sqlite3.ROW do
-            result[j] = stmt:get_value(0)
-            j = j + 1
-        end
-
+        local tmp = fun.iter(stmt:urows()):totable()
+        table.move(tmp, 1, #tmp, #result + 1, result)
         stmt:finalize()
     end
 
@@ -103,13 +99,11 @@ local function markfetch(params)
     return params.list[idx]
 end
 
-return {
-    fetch = function(params)
-        if gparams.mselector then
-            return markfetch(params)
-        else
-            local idx = fzf(params.list)
-            return idx ~= nil and params.list[idx] or nil
-        end
-    end,
-}
+if gparams.selector == "fzfdb" then
+    return markfetch(params)
+elseif gparams.selector == "fzf" then
+    local idx = fzf(params.list)
+    return params.list[idx]
+else
+    error(("Unknown selector %s"):format(params.selector))
+end
