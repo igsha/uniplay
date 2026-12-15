@@ -1,9 +1,287 @@
-#!/usr/bin/env bash
-set -euo pipefail
-shopt -s lastpipe
+#!/usr/bin/env lua
 
-realpath "$0" \
-    | xargs dirname \
-    | read -r SCRIPT_DIR
+argparse = require("argparse")
+dbg = require("debugger")
+fun = require("fun")
+logging = require("logging")
+json = require("cjson")
+md5 = require("md5")
+lfs = require("lfs")
+lureq = require("lureq")
+lusoup = require("lusoup")
+uv = require("luv")
+sqlite3 = require("lsqlite3")
 
-"$SCRIPT_DIR/s-uniplay" pipeline "$@"
+json.encode_escape_forward_slash(false)
+
+-- Add global sort method
+getmetatable(fun.iter({})).__index.sort = function(self, comp)
+    local t = self:totable()
+    table.sort(t, comp)
+    return fun.iter(t)
+end
+
+local parser = argparse("s-uniplay", "Universal player")
+parser:argument("url", "url to fetch or read json from stdin"):args("?")
+parser:option("-l --log-level", "minimal log level"):choices({"debug", "info", "warn", "error", "fatal"}):default("debug")
+parser:option("-f --fetcher", "fetcher to use"):default("auto")
+parser:flag("-s --single", "stop after first fetcher")
+parser:flag("-v --version", "print version")
+
+local args = parser:parse()
+if args.version then
+    print("Uniplay: version 1.0")
+    return
+end
+
+gparams = {
+    mselector = true,
+    video = "mpv",
+}
+
+local logger = require("logging.console") {
+    destination = "stderr",
+    logLevel = logging[args.log_level:upper()],
+    logPattern = "%date %level %message\n",
+    timestampPattern = "%Y-%m-%dT%H:%M:%S.%q",
+}
+
+function make_logger()
+    local info = debug.getinfo(2, "S")
+    local source = info and info.source or ""
+    local module_name = source:match("([^/]+)%.[^%.]+$") or source
+
+    local new_logger = logging.new(function(self, level, message)
+        return logger:log(level, "[" .. module_name .. "] " .. message)
+    end)
+    new_logger.current_name = module_name
+
+    return new_logger
+end
+
+function retry(getfunc, ...)
+    local max_attempts = 10
+    for attempt = 1, max_attempts do
+        local res, err = getfunc(...)
+        if err == nil and res and res.ok then
+            return res
+        else
+            if err ~= nil then
+                logger:info("Retry (%d/%d), reason '%s'", attempt, max_attempts, err)
+            else
+                logger:info("Retry (%d/%d) http error '%d'", attempt, max_attempts, res.status_code)
+            end
+        end
+    end
+    assert(false and "Unreachable server")
+end
+
+local Main = {
+    new = function(self, scriptpath)
+        local instance = setmetatable({
+            scriptpath = assert(uv.fs_realpath(scriptpath)),
+            searchpaths = {},
+        }, {
+            __index = self
+        })
+
+        local scriptdir = instance.scriptpath:match("(.*)/") or "."
+        for _, name in pairs({"fetchers", "utilities"}) do
+            for _, ext in pairs({"lua", "sh"}) do
+                table.insert(instance.searchpaths, ("%s/uniplay/%s/?.%s"):format(os.getenv("XDG_CONFIG_HOME"), name, ext))
+                table.insert(instance.searchpaths, ("%s/../share/uniplay/%s/?.%s"):format(scriptdir, name, ext))
+                table.insert(instance.searchpaths, ("%s/%s/?.%s"):format(scriptdir, name, ext))
+            end
+        end
+
+        env = {("UNIPLAY=%s"):format(instance.scriptpath),}
+        for k, v in pairs(uv.os_environ()) do
+            table.insert(env, k .. "=" .. v)
+        end
+
+        return instance
+    end,
+
+    exec = function(self, fetcherpath, params)
+        local stdin = uv.new_pipe(false)
+        local stdout = uv.new_pipe(false)
+        local handle = assert(uv.spawn(fetcherpath, {
+            stdio = { stdin, stdout, 2 },
+            env = env,
+        }, function(code, signal)
+            assert(code == 0, ("Failed to spawn %s, exit code %d"):format(fetcherpath, code))
+        end))
+
+        stdin:write(json.encode(params), function(err)
+            assert(not err, err)
+            stdin:shutdown(function()
+                stdin:close()
+            end)
+        end)
+
+        local result = {}
+        stdout:read_start(function(err, data)
+            assert(not err, err)
+            if data then
+                table.insert(result, data)
+            else
+                stdout:read_stop()
+                stdout:close()
+            end
+        end)
+
+        uv.run()
+        handle:close()
+
+        return table.concat(result)
+    end,
+
+    findfetcher = function(self, fetcher, params)
+        if fetcher == nil or fetcher == "auto" then
+            fetcher = self:autofetcher(params)
+        end
+
+        dbg(fetcher ~= nil)
+        local packagepath = table.concat(self.searchpaths, ";")
+        local hfetcher = md5.sumhexa(fetcher)
+        local fetcherpath = package.searchpath(fetcher, packagepath) or package.searchpath(hfetcher, packagepath)
+        return fetcherpath
+    end,
+
+    autofetcher = function(self, params)
+        local url_or_file = params.url or params.file
+        local fetcher
+        if params.list then
+            fetcher = "selector"
+            url_or_file = "list"
+        else
+            local domain = url_or_file:match("^[^/]+://([^/]+)")
+            if domain then
+                domain = domain:match("(.+)%..+") -- remove .com
+                fetcher = domain:match(".+%.(.+)") or domain -- remove subdomains
+            else
+                fetcher = url_or_file:match(".*/.*%.(.*)") -- file extension
+            end
+        end
+
+        return fetcher
+    end,
+
+    rmrdir = function(self, path)
+        assert(path and path ~= "" and path ~= "/" and path ~= "." and path ~= "..", ("Unsecure path %s"):format(path))
+        local stat = uv.fs_lstat(path)
+        if stat ~= nil and stat.type ~= "directory" then
+            return uv.fs_unlink(path)
+        end
+
+        local req = uv.fs_scandir(path)
+        while req ~= nil do
+            local name, entry_type = uv.fs_scandir_next(req)
+            if not name then
+                break
+            end
+
+            local full_path = path .. "/" .. name
+            local ok, err do
+                if entry_type == "directory" then
+                    ok, err = self:rmrdir(full_path)
+                else
+                    ok, err = uv.fs_unlink(full_path)
+                end
+            end
+
+            if not ok then
+                return nil, err
+            end
+        end
+
+        return uv.fs_rmdir(path)
+    end,
+
+    fetch = function(self, fetcher, params)
+        local fetcherpath = assert(self:findfetcher(fetcher, params), ("Cannot find fetcher [%s]"):format(fetcher))
+        local ext = fetcherpath:match(".*/.*%.(.*)")
+        local result do
+            if ext == "sh" then
+                logger:debug("Bash fetcher %s", fetcherpath)
+                local ret = self:exec(fetcherpath, params)
+                result = json.decode(ret)
+            elseif ext == "lua" then
+                logger:debug("Lua fetcher %s", fetcherpath)
+                local fetcher = dofile(fetcherpath)
+                result = fetcher.fetch(params)
+            else
+                logger:fatal("Unknown fetcher %s in %s", params.fetcher, fetcherpath)
+            end
+        end
+
+        self:autofree(params)
+        return result
+    end,
+
+    autofree = function(self, params)
+        local to_remove = type(params.delete) == "string" and {params.delete} or params.delete
+        if not to_remove then
+            return
+        end
+
+        fun.iter(to_remove):each(function(x)
+            logger:info("Delete %s", x)
+            assert(self:rmrdir(x))
+        end)
+
+        params.delete = nil
+    end,
+}
+
+local m = Main:new(arg[0])
+local params
+if args.url then
+    if args.url:match("^[^/]+://") then
+        params = {url = args.url}
+    else
+        params = {file = args.url}
+    end
+else
+    local text = io.read("*a")
+    params = json.decode(text)
+    assert(params ~= json.null and type(params) == "table", ("Read empty result [%s]"):format(text))
+end
+
+local fetchers_stack = params.fetchers or (params.fetcher and {params.fetcher})
+if fetchers_stack == nil then
+    fetchers_stack = {args.fetcher or "auto"}
+end
+
+while params do
+    if #fetchers_stack == 0 then
+        fetchers_stack[1] = "auto"
+    end
+
+    local fetcher = table.remove(fetchers_stack, 1)
+    logger:debug("stack: [%s|%s]", fetcher, table.concat(fetchers_stack, ", "))
+    params = m:fetch(fetcher, params)
+    if params then
+        if params.fetchers then
+            table.move(fetchers_stack, 1, #fetchers_stack, #params.fetchers + 1)
+            table.move(params.fetchers, 1, #params.fetchers, 1, fetchers_stack)
+        elseif params.fetcher then
+            table.insert(fetchers_stack, 1, params.fetcher)
+        end
+
+        -- if no more urls, free temporaries
+        if params.delete and not (params.url or params.file or params.list) then
+            logger:debug("Last free, drop %s", json.encode(params))
+            m:autofree(params)
+            params = nil
+        end
+    end
+
+    if args.single then
+        break
+    end
+end
+
+if params ~= nil then
+    print(json.encode(params))
+end

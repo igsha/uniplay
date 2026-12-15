@@ -14,8 +14,8 @@ local function fzf(list, marks)
         env = env,
     }, function(code, signal)
         if code == 130 then
-            logger:error("Canceled fzf")
-            os.exit(code)
+            logger:error("fzf canceled by user")
+            return nil
         end
         assert(code == 0, ("Failed to spawn fzf, exit code %d"):format(code))
     end))
@@ -109,7 +109,7 @@ return {
             return markfetch(params)
         else
             local idx = fzf(params.list)
-            return params.list[idx]
+            return idx ~= nil and params.list[idx] or nil
         end
     end,
 }
