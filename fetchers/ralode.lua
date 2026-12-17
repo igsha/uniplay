@@ -1,4 +1,4 @@
-local params, logger = ...
+local params, logger, selfname = ...
 
 local function get_code(values, domain)
     if values.scode_begin then
@@ -45,7 +45,7 @@ return {
                 end):totable(),
             }
         end):totable(),
-    title = logger.current_name,
+    title = selfname,
     hashkey = "title",
     fetcher = "selector",
     type = "selectable",

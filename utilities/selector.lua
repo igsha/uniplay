@@ -14,12 +14,13 @@ local function fzf(list, marks)
         env = env,
     }, function(code, signal)
         if code == 130 then
-            logger:error("fzf canceled by user")
+            logger:info("fzf canceled by user")
             return nil
         end
         assert(code == 0, ("Failed to spawn fzf, exit code %d"):format(code))
     end))
 
+    assert(marks == nil or #marks == #list)
     local transformer = marks ~= nil and function(i, val)
         return ("%s\t%s\t%d\n"):format(marks[i] ~= 0 and "(seen)" or "(new)", val, i)
     end or function(i, val)
@@ -54,13 +55,15 @@ local function fzf(list, marks)
 end
 
 local function markfetch(params)
-    local tablename = params.title:gsub(";", "")
+    local tablename = params.tablename or params.title:gsub(";", "")
     logger:info("Find table [%s] from db [%s]", tablename, dbfile)
 
     local db = assert(sqlite3.open(dbfile))
     local hashkey = params.hashkey or "title"
     local hashes = fun.iter(params.list):map(function(val)
-        return val.hash or md5.sumhexa(val[hashkey])
+        local h = val.hash or md5.sumhexa(val[hashkey])
+        logger:debug("Hashkey=%s, val=[%s], hash=%s", hashkey, val.hash or val[hashkey], h)
+        return h
     end):totable()
     local hash_pairs = fun.enumerate(hashes):map(function(i, val)
         return string.format("(%d, '%s')", i, val)
@@ -81,8 +84,9 @@ local function markfetch(params)
         local values = table.concat(hash_pairs:take(max_vars):totable(), ",")
         local sql = modifiers.select:format(values)
         local stmt = assert(db:prepare(sql), db:errmsg())
-        local tmp = fun.iter(stmt:urows()):totable()
-        table.move(tmp, 1, #tmp, #result + 1, result)
+        for h in stmt:urows() do
+            result[#result + 1] = h
+        end
         stmt:finalize()
     end
 

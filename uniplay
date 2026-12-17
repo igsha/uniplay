@@ -134,13 +134,14 @@ local Main = {
     findfetcher = function(self, fetcher, params)
         if fetcher == nil or fetcher == "auto" then
             fetcher = self:autofetcher(params)
+            logger:info("Resolve 'auto' to '%s'", fetcher)
         end
 
         dbg(fetcher ~= nil)
         local packagepath = table.concat(self.searchpaths, ";")
         local hfetcher = md5.sumhexa(fetcher)
         local fetcherpath = package.searchpath(fetcher, packagepath) or package.searchpath(hfetcher, packagepath)
-        return fetcherpath
+        return fetcherpath, fetcher
     end,
 
     autofetcher = function(self, params)
@@ -194,7 +195,7 @@ local Main = {
     end,
 
     fetch = function(self, fetcher, params)
-        local fetcherpath = assert(self:findfetcher(fetcher, params), ("Cannot find fetcher [%s]"):format(fetcher))
+        local fetcherpath, fetcher = assert(self:findfetcher(fetcher, params))
         local ext = fetcherpath:match(".*/.*%.(.*)")
         local result do
             if ext == "sh" then
